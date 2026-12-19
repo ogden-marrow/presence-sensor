@@ -19,10 +19,12 @@ tab, designed and checked in openEMS with the radars plugged in and the case on 
   J1  2x4 2.0 mm SMD socket: the LD2450 plugs in, antennas up            C157345
   J2  1x5 2.54 mm SMD socket: the LD2410C-P plugs in, antenna up         C2979990
   J3  USB-C 16-pin receptacle: power + native USB (flashing, logs)       C2765186; R1 R2 5.1k CC; R9 R10 22R
+  D1 D2  H5VSD3B 1.5 pF ESD diodes on D-/D+, right behind the connector    C20615806
   R3 R6 R7  10k pull-ups on the strapping pins GPIO2, GPIO8, GPIO9; R4 C6 EN 10k + 1 uF
   R5 R8  1k in series with each ESP TX; C4 C5 10 uF at each radar's 5 V
   TP1 GPIO9 (BOOT) pad: short to GND while plugging in to force download mode (rarely needed: the
       USB-Serial-JTAG resets into the bootloader by itself)
+  TP2 TP3  bare 3V3 / GND pads on the back, for a meter
 
 LD2450 header (Hi-Link manual, module back): inner row 5V 3V3 PA9 GND, outer row RX TX DP DM.
 Plugged face-down, seen from the top that order is mirrored: x0-3 is 5V/RX ... x0+3 is GND/DM.
@@ -34,7 +36,10 @@ ESP32-C3 pins:
   GPIO18/19 = USB D-/D+   GPIO9 = BOOT (TP1)
 """
 import csv, math, os
+import numpy as np
 import pcbnew, sys
+# KiCad 10's SWIG wrappers call it.next(), which this Python's SwigPyIterator lacks: alias it
+if not hasattr(pcbnew.SwigPyIterator, "next"): pcbnew.SwigPyIterator.next = pcbnew.SwigPyIterator.__next__
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "rf"))
 import antenna as ANT
 
@@ -53,6 +58,9 @@ def V(x, y): return pcbnew.VECTOR2I(mm(x), mm(y))
 b.GetDesignSettings().SetCopperLayerCount(2)
 _nc = b.GetDesignSettings().m_NetSettings.GetDefaultNetclass()   # JLCPCB 2-layer capability, with margin
 _nc.SetClearance(mm(0.15)); _nc.SetTrackWidth(mm(0.2)); _nc.SetViaDiameter(mm(0.5)); _nc.SetViaDrill(mm(0.3))
+_ds = b.GetDesignSettings()
+_ds.m_CopperEdgeClearance = mm(0.3)                  # JLC: copper >= 0.3 mm from a routed edge
+_ds.m_TentViasFront = True; _ds.m_TentViasBack = True  # mask over every via (the pad openings still expose EP vias)
 F, B = pcbnew.F_Cu, pcbnew.B_Cu
 
 nets = {}
@@ -86,14 +94,21 @@ r = R_CORNER
 edge_poly([(NX, 0, r), (W, 0, r), (W, H, r), (0, H, r), (0, NY, r), (NX, NY, 2.0)])
 
 # ---------- helpers ----------
+STROKE_TEXTS = set()       # labels drawn in KiCad's stroke font (the TrueType face is injected for the rest)
 def text(s, x, y, h=0.8, angle=0, layer=pcbnew.F_SilkS, bold=False, mirror=False):
+    """Large type (>= 1.5 mm) in IBM Plex Sans; small labels in KiCad's stroke font at JLC's 1.0 mm / 0.15 mm
+    minimum, because Plex's hairline strokes at that size are thinner than the silkscreen process can print."""
     t = pcbnew.PCB_TEXT(b); t.SetText(s); t.SetPosition(V(x, y)); t.SetLayer(layer)
-    t.SetTextSize(pcbnew.VECTOR2I(mm(h), mm(h))); t.SetTextThickness(mm(h * (0.18 if bold else 0.12)))
-    try:
-        t.SetUnresolvedFontName(FONT); t.ResolveFont([])
-    except Exception:
-        pass
-    t.SetBold(bold)
+    if h < 1.5:
+        h = max(h, 1.0); STROKE_TEXTS.add(s)
+        t.SetTextSize(pcbnew.VECTOR2I(mm(h), mm(h))); t.SetTextThickness(mm(0.15))
+    else:
+        t.SetTextSize(pcbnew.VECTOR2I(mm(h), mm(h))); t.SetTextThickness(mm(h * 0.18))
+        try:
+            t.SetUnresolvedFontName(FONT); t.ResolveFont([])
+        except Exception:
+            pass
+        t.SetBold(bold)
     if mirror: t.SetMirrored(True)
     if angle: t.SetTextAngleDegrees(angle)
     b.Add(t)
@@ -114,13 +129,14 @@ def rrect(x0, y0, x1, y1, rad=0.8, layer=pcbnew.F_SilkS, w=0.1):
 
 parts = []  # (ref, value, footprint, lcsc, fp)
 
-def load(name, ref, value, x, y, rot=0, lcsc=None, lib=LIB):
-    fp = pcbnew.FootprintLoad(lib, name)
+def load(name, ref, value, x, y, rot=0, lcsc=None):
+    fp = pcbnew.FootprintLoad(LIB, name)
     fp.SetReference(ref); fp.SetValue(value); fp.SetPosition(V(x, y))
     if rot: fp.SetOrientationDegrees(rot)
     b.Add(fp)
     fp.Reference().SetVisible(False); fp.Value().SetVisible(False)
-    # footprint silk outlines were stripped from lib.pretty: the top silkscreen carries only what we draw
+    # the top silkscreen carries only what we draw: drop any outline a stock KiCad footprint brings along
+    # lib.pretty footprints carry no silk: the top silkscreen holds only what this script draws
     if lcsc: parts.append((ref, value, name, lcsc, fp))
     return fp
 
@@ -203,6 +219,9 @@ assert abs(P(u1, 1)[0] - ANT.XF) < 1e-3 and P(u1, 1)[1] < CY
 setnets(u1, {1: "RF_CHIP", 2: "VDD_PA", 3: "VDD_PA", 6: "GPIO2", 7: "EN", 9: "LD2450_TX", 10: "LD2450_RX_U",
              11: "+3V3", 14: "GPIO8", 15: "BOOT", 17: "+3V3", 18: "VDD_SPI", 25: "USB_DN_U", 26: "USB_DP_U",
              27: "LD2410_TX", 28: "LD2410_RX_U", 29: "XTAL_N", 30: "XTAL_P_U", 31: "+3V3", 32: "+3V3", 33: "GND"})
+# exposed pad: paste cut to ~60 % (ratio -0.22 per side) so the chip doesn't float on a solder pillow and
+# less solder wicks down the 9 open vias
+pad(u1, 33).SetLocalSolderPasteMarginRatio(-0.22)
 for dx in (-1.2, 0.0, 1.2):                       # 9 ground vias in the exposed pad (Espressif: >= 9)
     for dy in (-1.2, 0.0, 1.2):
         via(CX + dx, CY + dy, "GND", 0.5, 0.3)
@@ -299,7 +318,7 @@ r6 = passive("R0402", "R6", "10k", "C25744", XL - 2.4, CY + 3.6, -90, "GPIO8", "
 r7 = passive("R0402", "R7", "10k", "C25744", XL - 1.0, CY + 5.0, -90, "BOOT", "+3V3")
 track([p14, (P(r6, 1)[0], p14[1]), P(r6, 1)], "GPIO8", rad=0.3)
 track([p15, (P(r7, 1)[0], p15[1]), P(r7, 1)], "BOOT", rad=0.3)
-tp = pcbnew.FootprintLoad("/usr/share/kicad/footprints/TestPoint.pretty", "TestPoint_Pad_D1.0mm")
+tp = pcbnew.FootprintLoad(LIB, "TestPoint_Pad_D1.0mm")
 tp.SetReference("TP1"); tp.SetPosition(V(P(r7, 1)[0], CY + 2.8)); b.Add(tp)
 tp.Reference().SetVisible(False); tp.Value().SetVisible(False); pad(tp, 1).SetNet(net("BOOT"))
 v6 = (P(r6, 2)[0], P(r6, 2)[1] + 0.75); via(*v6, "+3V3"); track([P(r6, 2), v6], "+3V3", 0.25)
@@ -400,6 +419,14 @@ XD1, XD2 = XR + 0.42, XR + 0.82
 track([p25, (XD1, p25[1]), (XD1, 22.4), (xdn, 23.4), P(r9, 1)], "USB_DN_U", rad=0.3)
 track([p26, (XD2, p26[1]), (XD2, 22.0), (vb[0], 23.0), P(r10, 1)], "USB_DP_U", rad=0.3)
 
+# ESD: one 1.5 pF bidirectional TVS on each data line, right behind the connector (JLC Preferred: no fee)
+YE_ = 40.0
+for ref, xl, side, nn, ye in (("D1", xdn, -1, "USB_DN", YE_ - 3.0), ("D2", vb[0], +1, "USB_DP", YE_)):
+    d = load("D_SOD-323", ref, "H5VSD3B", xl + side * 1.05, ye, 0, lcsc="C20615806")
+    near, far = (2, 1) if side < 0 else (1, 2)
+    setnets(d, {near: nn, far: "GND"})
+    gnd_via(P(d, far), dy=-0.8)
+
 # CC pull-downs straight above their pins
 cc1, cc2 = P(j3, "A5"), P(j3, "B5")
 r1 = passive("R0402", "R1", "5.1k", "C25905", cc1[0], py - 3.0, 90, "CC1", "GND")
@@ -424,8 +451,7 @@ c1 = passive("C0603", "C1", "10uF", "C19702", vin[0] + 1.4, vin[1] - 2.9, 90, "+
 track([(vin[0] + 1.4, v5y), P(c1, 1)], "+5V", 0.4)
 gnd_via(P(c1, 2), dy=-0.75, w=0.4)
 gnd_via(vgnd, dy=-1.9, w=0.6)
-c2 = load("C_0805_2012Metric", "C2", "22uF", tab[0] + 3.5, tab[1], 0, lcsc="C45783",
-          lib="/usr/share/kicad/footprints/Capacitor_SMD.pretty")
+c2 = load("C_0805_2012Metric", "C2", "22uF", tab[0] + 3.5, tab[1], 0, lcsc="C45783")
 setnets(c2, {1: "+3V3", 2: "GND"})
 track([tab, P(c2, 1)], "+3V3", 0.6)
 gnd_via(P(c2, 2), dx=0.95, w=0.5)
@@ -438,9 +464,10 @@ track([vt, (XRS, YS), (XRS, va3[1]), va3], "+3V3", 0.4, layer=B, rad=1.0)      #
 
 # +5V up the right side to the LD2410C socket, bulk cap below it
 j2v = P(j2, 5)
-track([(vb_r[0], v5y), (vb_r[0], j2v[1]), j2v], "+5V", 0.4, rad=0.8)
-c4 = passive("C0603", "C4", "10uF", "C19702", 30.6, 35.6 + DY, 0, "+5V", "GND")
-track([(vb_r[0], 35.6 + DY), P(c4, 1)], "+5V", 0.4)
+X5 = 30.3                                           # clear of the D+ ESD diode
+track([(vb_r[0], v5y), (X5, v5y - 0.9), (X5, j2v[1] + 0.5)], "+5V", 0.4, rad=0.6)
+track([(X5, j2v[1] + 0.5), j2v], "+5V", 0.4)
+c4 = passive("C0603", "C4", "10uF", "C19702", X5 + 0.7, 35.6 + DY, 0, "+5V", "GND")
 gnd_via(P(c4, 2), dx=0.9, w=0.4)
 
 # +5V to the LD2450 socket: bottom layer west from the left VBUS via, up through a via to the 5V pin
@@ -453,6 +480,15 @@ c5 = passive("C0603", "C5", "10uF", "C19702", xv5 - 2.1, yv, 180, "+5V", "GND")
 track([(xv5, yv), P(c5, 1)], "+5V", 0.4)
 gnd_via(P(c5, 2), dy=-1.0, w=0.4)
 
+# ---------- bottom test pads: 3V3 on the right spine, GND beside it ----------
+# Bare copper on the back (no part to place, so assembly stays one-sided); reachable with the back plate off.
+for ref, y_, x_, nn in (("TP2", 30.0, XRS, "+3V3"), ("TP3", 30.0, XRS + 3.4, "GND")):
+    t_ = pcbnew.FootprintLoad(LIB, "TestPoint_Pad_D1.0mm"); t_.SetReference(ref)
+    t_.SetPosition(V(x_, y_)); b.Add(t_); t_.Flip(t_.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
+    t_.Reference().SetVisible(False); t_.Value().SetVisible(False); pad(t_, 1).SetNet(net(nn))
+text("3V3", XRS, 28.4, h=1.0, layer=pcbnew.B_SilkS, mirror=True)
+text("GND", XRS + 3.4, 31.6, h=1.0, layer=pcbnew.B_SilkS, mirror=True)
+
 # ---------- ground pours + stitching ----------
 for layer in (F, B):
     z = pcbnew.ZONE(b); z.SetLayer(layer); z.SetNet(net("GND"))
@@ -460,23 +496,94 @@ for layer in (F, B):
     for x, y in [(0, 0), (W, 0), (W, H), (0, H)]: oo.Append(mm(x), mm(y))
     z.SetLocalClearance(mm(0.2)); z.SetMinThickness(mm(0.2)); z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
     b.Add(z)
-fence = [18.2, 19.4, 21.9, 24.9, 26.1, 27.3, 28.5, 29.7, 30.9, 32.1, 33.3, 34.5]   # along the ground edge
-stitch = [(x, ANT.YG + 0.45) for x in fence]
-stitch += [(x, y + DY) for x in (2.5, 13.5) for y in (2, 10, 18, 26, 34)] + [(8, 12 + DY), (8, 28 + DY)]
-stitch += [(35.2, 11.0), (35.2, 15.0), (35.2, 20.0), (35.0, 27.0), (35.0, 36.5), (33.5, 50.5), (19.5, 50.5),
-           (23.0, 28.0), (23.0, 34.0), (29.0, 24.5), (29.0, 31.0), (16.6, 26.0), (16.6, 32.0)]
-for x, y in stitch: via(x, y, "GND", 0.5, 0.3)
+
+# ---------- automatic stitching: tie the two ground planes together wherever there's room ----------
+# A 3.5 mm grid over the whole board, plus a dense row beside the RF line, the ground edge and both 3V3 spines
+# (which cut the bottom plane). A candidate is kept only if it clears every other copper item.
+def _seg_d(px, py, ax, ay, bx, by):
+    dx, dy = bx - ax, by - ay; L = dx * dx + dy * dy
+    t = 0 if L == 0 else max(0, min(1, ((px - ax) * dx + (py - ay) * dy) / L))
+    return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+def _mmv(v): return (pcbnew.ToMM(v.x), pcbnew.ToMM(v.y))
+_obst = []      # (kind, geometry, half-width, net)
+for t in b.GetTracks():
+    nn = t.GetNetname()
+    if t.GetClass() == "PCB_VIA":
+        _obst.append(("pt", _mmv(t.GetPosition()), pcbnew.ToMM(t.GetWidth(F)) / 2, nn))
+    elif t.GetClass() == "PCB_ARC":
+        a_, m_, c_ = _mmv(t.GetStart()), _mmv(t.GetMid()), _mmv(t.GetEnd())
+        for u, v in ((a_, m_), (m_, c_)): _obst.append(("seg", (u, v), pcbnew.ToMM(t.GetWidth()) / 2, nn))
+    else:
+        _obst.append(("seg", (_mmv(t.GetStart()), _mmv(t.GetEnd())), pcbnew.ToMM(t.GetWidth()) / 2, nn))
+for fp in b.GetFootprints():
+    for pd in fp.Pads():
+        bb = pd.GetBoundingBox()
+        _obst.append(("box", (pcbnew.ToMM(bb.GetLeft()), pcbnew.ToMM(bb.GetTop()), pcbnew.ToMM(bb.GetRight()),
+                              pcbnew.ToMM(bb.GetBottom())), 0, pd.GetNetname()))
+    for g in fp.GraphicalItems():                      # the antenna's copper
+        if g.GetLayer() == F and g.GetShape() == pcbnew.SHAPE_T_SEGMENT:
+            _obst.append(("seg", (_mmv(g.GetStart()), _mmv(g.GetEnd())), pcbnew.ToMM(g.GetWidth()) / 2, "ANT"))
+def _inside_board(x, y, m=0.9):
+    if not (m <= x <= W - m and m <= y <= H - m): return False
+    if x < NX + m and y < NY + m: return False                     # the notch
+    if x >= ANT.TAB_X0 - 0.3 and y < ANT.YG + 0.35: return False   # the antenna tab
+    for cx_, cy_, dx_, dy_ in ((R_CORNER, NY + R_CORNER, -1, -1), (NX + R_CORNER, R_CORNER, -1, -1),
+                               (W - R_CORNER, R_CORNER, 1, -1), (W - R_CORNER, H - R_CORNER, 1, 1),
+                               (R_CORNER, H - R_CORNER, -1, 1)):
+        if (x - cx_) * dx_ > 0 and (y - cy_) * dy_ > 0 and math.hypot(x - cx_, y - cy_) > R_CORNER - m:
+            return False
+    return True
+def _clear(x, y, r=0.25):
+    for kind, g, hw, nn in _obst:
+        gnd = nn == "GND"
+        need = r + (0.35 if gnd and kind == "pt" else 0.2 if not gnd else 0.3) + hw
+        if kind == "pt": d = math.hypot(x - g[0], y - g[1])
+        elif kind == "seg":
+            if gnd and kind == "seg": continue                      # touching a ground track is harmless
+            d = _seg_d(x, y, *g[0], *g[1])
+        else:
+            dx = max(g[0] - x, 0, x - g[2]); dy = max(g[1] - y, 0, y - g[3]); d = math.hypot(dx, dy)
+            need = r + 0.3
+        if d < need: return False
+    return True
+cands = [(x, y) for x in np.arange(2.0, W, 3.5) for y in np.arange(2.0, H, 3.5)]
+cands += [(x, ANT.YG + 0.5) for x in np.arange(ANT.TAB_X0, W, 1.0)]                      # ground-edge fence
+cands += [(ANT.XF + sgn * 1.0, y) for sgn in (-1, 1) for y in np.arange(ANT.YG + 0.5, YT, 0.6)]   # RF line
+cands += [(XSP + sgn * 0.9, y) for sgn in (-1, 1) for y in np.arange(V3T[1], YS, 1.5)]          # spines
+cands += [(XRS + sgn * 0.9, y) for sgn in (-1, 1) for y in np.arange(va3[1], YS, 1.5)]
+cands += [(x, YS + sgn * 0.9) for sgn in (-1, 1) for x in np.arange(XSP, XRS, 1.5)]
+nst = 0
+for x, y in cands:
+    x, y = round(float(x), 2), round(float(y), 2)
+    if _inside_board(x, y) and _clear(x, y):
+        via(x, y, "GND", 0.5, 0.3); _obst.append(("pt", (x, y), 0.25, "GND")); nst += 1
+print("stitching vias:", nst)
 
 # ---------- silkscreen: hairline keylines for the radars, one quiet wordmark ----------
-rrect(1.0, 1.0 + DY, 16.0, 45.0 + DY, rad=1.2)
-rrect(J2C[0] - 13.46, J2C[1] - 11.0, J2C[0] + 2.54, J2C[1] + 11.0, rad=1.2)
+def _silk_ok(a_, c_):
+    """A silk segment must stay 0.15 mm off every pad (JLC would clip it anyway; this keeps the art clean)."""
+    for kind, g, hw, nn in _obst:
+        if kind != "box": continue
+        for t_ in np.linspace(0, 1, 25):
+            x_, y_ = a_[0] + (c_[0] - a_[0]) * t_, a_[1] + (c_[1] - a_[1]) * t_
+            if math.hypot(max(g[0] - x_, 0, x_ - g[2]), max(g[1] - y_, 0, y_ - g[3])) < 0.2: return False
+    return True
+def brackets(x0, y0, x1, y1, leg=2.2, w=0.12):
+    """Corner marks where each radar sits: four L's instead of a full outline that would cross pads."""
+    for cx_, cy_, sx, sy in ((x0, y0, 1, 1), (x1, y0, -1, 1), (x1, y1, -1, -1), (x0, y1, 1, -1)):
+        for a_, c_ in (((cx_, cy_), (cx_ + sx * leg, cy_)), ((cx_, cy_), (cx_, cy_ + sy * leg))):
+            if not _silk_ok(a_, c_): continue
+            sh = pcbnew.PCB_SHAPE(b); sh.SetShape(pcbnew.SHAPE_T_SEGMENT); sh.SetStart(V(*a_)); sh.SetEnd(V(*c_))
+            sh.SetLayer(pcbnew.F_SilkS); sh.SetWidth(mm(w)); b.Add(sh)
+brackets(1.0, 1.0 + DY, 16.0, 45.0 + DY)
+brackets(J2C[0] - 13.46, J2C[1] - 11.0, J2C[0] + 2.54, J2C[1] + 11.0)
 text("LD2450", 8.5, 4.0 + DY, h=0.9)
-text("LD2410C", J2C[0] - 8.0, J2C[1] - 9.4, h=0.9)
-text("presence", 8.5, 24.0 + DY, h=2.2, angle=90, bold=False)
-text("BOOT", P(r7, 1)[0] - 1.9, CY + 2.8, h=0.6)
+text("LD2410C", J2C[0] - 10.4, J2C[1], h=0.9)
+text("presence", 8.5, 24.0 + DY, h=2.2, angle=90, bold=True)
+text("BOOT", P(r7, 1)[0], CY + 7.3, h=0.6)        # TP1 is the round pad 4 mm above
 # back: the signature side
-text("presence", W / 2, H / 2 - 2.0, h=3.0, layer=pcbnew.B_SilkS, mirror=True)
-text("v0.5  ·  HomeAsCode", W / 2, H / 2 + 1.6, h=1.0, layer=pcbnew.B_SilkS, mirror=True)
+text("presence", W / 2, H / 2 - 2.0, h=3.0, layer=pcbnew.B_SilkS, mirror=True, bold=True)
+text("v0.5  ·  presence-sensor", W / 2, H / 2 + 1.6, h=1.0, layer=pcbnew.B_SilkS, mirror=True)
 text("CC BY-NC-SA 4.0", W / 2, H / 2 + 3.4, h=0.8, layer=pcbnew.B_SilkS, mirror=True)
 
 pcbnew.ZONE_FILLER(b).Fill(b.Zones())
@@ -502,7 +609,8 @@ STACKUP = f"""		(stackup
 txt = open(OUT).read()
 # Board text in IBM Plex Sans (an outline font; gerber export bakes it to polygons).
 import re as _re
-txt = _re.sub(r'(\(gr_text "[^"]*"(?:(?!\(gr_text).)*?\(font\n)', lambda m: m.group(1) + f'\t\t\t\t(face "{FONT}")\n',
+txt = _re.sub(r'(\(gr_text "([^"]*)"(?:(?!\(gr_text).)*?\(font\n)',
+              lambda m: m.group(1) + ("" if m.group(2) in STROKE_TEXTS else f'\t\t\t\t(face "{FONT}")\n'),
               txt, flags=_re.S)
 if "(stackup" not in txt:
     txt = txt.replace("\t(setup\n", "\t(setup\n" + STACKUP, 1)

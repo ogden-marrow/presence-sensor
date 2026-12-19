@@ -2,11 +2,11 @@
 """openEMS FDTD model of the v0.5 board antenna, with and without the radars and the printed case.
 
 Runs inside the openEMS container (see rf/README.md):
-  docker run --rm -v $PWD:/work -w /work/rf openems:local /opt/openEMS/venv/bin/python sim_antenna.py --radars --case
+  docker run --rm -u $(id -u):$(id -g) -v $PWD:/work -w /work/rf openems:local /opt/openEMS/venv/bin/python sim_antenna.py --radars --case
 
 Model (board coordinates in mm, y down, board bottom copper at z = 0):
   FR4 1.51 mm, er 4.5, tan d 0.02; copper as PEC sheets; ground on both layers for y >= YG;
-  the IFA from rf/antenna.py on the top layer; a 50 ohm lumped port across a 0.5 mm gap at the feed.
+  the IFA from rf/antenna.py on the top layer; a 50 ohm lumped port across a 0.6 mm gap at the feed.
   --radars  LD2450 and LD2410C as PEC plates (their ground planes) at their plug-in heights,
             tied to the board ground through their socket GND pins.
   --case    the PLA shell (er 2.7, tan d 0.01) around it, from case/presence-case.scad's dimensions.
@@ -53,7 +53,10 @@ fdtd.SetCSX(csx)
 mesh = csx.GetGrid(); mesh.SetDeltaUnit(unit)
 
 # ---------------- board ----------------
-fr4 = csx.AddMaterial("FR4", epsilon=4.5, kappa=2 * np.pi * f0 * EPS0 * 4.5 * 0.02)
+# Loss as a conductivity, which gives tan(d) = kappa / (w eps): exact at F_LOSS, falling as 1/f elsewhere.
+# Pinned to the band (not the excitation centre) so the narrow and the wideband runs agree at 2.44 GHz.
+F_LOSS = 2.44e9
+fr4 = csx.AddMaterial("FR4", epsilon=4.5, kappa=2 * np.pi * F_LOSS * EPS0 * 4.5 * 0.02)
 fr4.AddBox([0, NY, 0], [W, H, T], priority=0)          # left column below the notch
 fr4.AddBox([NX, 0, 0], [W, NY, T], priority=0)          # antenna tab
 pec = csx.AddMetal("PEC")
@@ -84,7 +87,7 @@ if a.radars:
 
 # ---------------- case ----------------
 if a.case:
-    pla = csx.AddMaterial("PLA", epsilon=2.7, kappa=2 * np.pi * f0 * EPS0 * 2.7 * 0.01)
+    pla = csx.AddMaterial("PLA", epsilon=2.7, kappa=2 * np.pi * F_LOSS * EPS0 * 2.7 * 0.01)
     cl, wall, front, back = 0.3, 1.6, 1.2, 2.0
     x0, y0, x1, y1 = -cl - wall, -cl - wall, W + cl + wall, H + cl + wall
     zb, zo = -5.0, 15.4
@@ -125,7 +128,10 @@ res = {"tag": tag, "xe": a.xe, "xs": a.xs, "ye": a.ye, "xk": a.xk, "radars": a.r
        "f": (F / 1e9).tolist(), "s11_dB": (20 * np.log10(np.abs(s11))).tolist(),
        "zr": zin.real.tolist(), "zi": zin.imag.tolist()}
 if nf2ff:
-    r = nf2ff.CalcNF2FF(sim_path, 2.44e9, [90], [0], center=[W / 2, H / 2, 0])
+    # Prad comes from the NF2FF box itself; the sphere of angles is for the directivity
+    th, ph = np.arange(0, 181, 3.0), np.arange(0, 361, 3.0)
+    r = nf2ff.CalcNF2FF(sim_path, 2.44e9, th, ph, center=[W / 2, H / 2, 0])
+    res["directivity_dBi"] = float(10 * np.log10(r.Dmax[0]))
     p_acc = 0.5 * np.real(port.uf_tot[k] * np.conj(port.if_tot[k]))
     res["p_rad_W"] = float(r.Prad[0]); res["p_acc_W"] = float(p_acc)
     res["efficiency"] = float(r.Prad[0] / p_acc)

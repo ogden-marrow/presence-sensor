@@ -54,7 +54,7 @@ The board is our own, assembled by JLCPCB. Design, JLC files and order settings:
 |---|---|---|---|---|
 | HLK-LD2450 | AliExpress, Hi-Link official stores | 5 | $24.87 | **Ordered 2026-12-18** |
 | HLK-LD2410C-P (with pins fitted) | AliExpress, Hi-Link official store, about $5.50 each | 5 | about $28 | Owner buying |
-| Assembled boards | JLCPCB (see hardware/README.md) | 10 | $119.11 + about $25 shipping | Not ordered |
+| Assembled boards, v0.5 | JLCPCB Economic (see hardware/README.md) | 10 | $74.91 + shipping (quoted 2026-12-18) | Not ordered |
 | USB-C 5 V supply, 1 A or more | any | 5 | about $5 each | Optional; any phone charger works |
 
 LD2410C buying notes:

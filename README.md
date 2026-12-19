@@ -1,19 +1,22 @@
 # mmWave room presence sensors
 
-> **Work in progress: v0.5.** The board is being redesigned around the bare ESP32-C3 chip with a printed antenna (simulated in openEMS, see [hardware/rf/](hardware/rf/)) so JLCPCB can assemble it on its cheaper Economic line. The firmware config already targets the C3; some docs below still describe the v0.4 ESP32-C6 module board. Nothing has been fabricated yet.
+One per room: our own all-SMD board (bare ESP32-C3 with a printed antenna, assembled by JLCPCB) in a printed case, plus an HLK-LD2450 and an HLK-LD2410C-P. Runs ESPHome with Home Assistant's native API.
 
-One per room: our own all-SMD board (ESP32-C6-MINI-1, assembled by JLCPCB) in a printed case + HLK-LD2450 + HLK-LD2410C-P, ESPHome, native Home Assistant API.
-Board, BOM and JLC order settings: [hardware/](hardware/). Order sheet and radar notes: [HARDWARE.md](HARDWARE.md). The LD2450 idea comes from [FeatureNAB/mmWave-Sensor](https://github.com/FeatureNAB/mmWave-Sensor); we added a second radar and our own board.
+> **Status: v0.5 is designed, simulated (openEMS) and DRC-clean, but not fabricated yet.** The first build is a test build. See [hardware/README.md](hardware/README.md#first-build-what-to-check).
+
+![board](hardware/render/v0.5-iso.png)
+
+Board, RF simulation, BOM and JLC order settings: [hardware/](hardware/). Radar notes and the order sheet: [HARDWARE.md](HARDWARE.md). The LD2450 idea comes from [FeatureNAB/mmWave-Sensor](https://github.com/FeatureNAB/mmWave-Sensor); we added a second radar and our own board.
 
 - **LD2450**: tracks up to 3 people in 2D (x/y in mm) and counts people in up to 3 zones. Loses people who sit still for long.
 - **LD2410C**: stationary presence; sees breathing-level motion. Covers the LD2450's blind spot.
 - **`Occupied`**: the entity automations should use. On if either radar sees someone, with a 30 s off delay.
 
-## Parts (per room, roughly $25)
+## Parts (per room, roughly $20)
 
 | Part | Qty | Approx. |
 |---|---|---|
-| presence v0.4 board, assembled (JLCPCB, 10 per order) | 1 | about $14.50 with shipping |
+| presence v0.5 board, assembled (JLCPCB Economic, 10 per order) | 1 | about $8–10 with shipping ($74.91 for 10 before shipping, quoted) |
 | Printed case (shell + back plate, `hardware/case/`) | 1 | about 15 g of PLA or PETG |
 | HLK-LD2450 (plugs in) | 1 | about $5 |
 | HLK-LD2410C-P, the version with pins (plugs in) | 1 | about $5.50 |
@@ -29,6 +32,7 @@ None: both radars plug into the board. The pin map is in the header of [presence
 
 1. `cp secrets.yaml.example secrets.yaml` and fill it in (gitignored).
 2. First flash over the board's USB-C: `esphome run presence-office.yaml`. Later updates go over the air.
+   To check the configs without a board: `esphome config presence-office.yaml` (CI does this for every room).
 3. Home Assistant discovers `presence-office`; adopt it with the API key.
 
 ## Mounting
