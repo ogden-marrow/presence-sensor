@@ -1,0 +1,6 @@
+substitutions:
+  room: office
+  room_name: Office
+
+packages:
+  common: !include presence-common.yaml

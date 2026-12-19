@@ -1,0 +1,6 @@
+substitutions:
+  room: bedroom
+  room_name: Bedroom
+
+packages:
+  common: !include presence-common.yaml

@@ -1,0 +1,6 @@
+substitutions:
+  room: kitchen
+  room_name: Kitchen
+
+packages:
+  common: !include presence-common.yaml

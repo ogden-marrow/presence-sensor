@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>presence v0.4 · assembly</title>
+<style>
+  :root { --ink: #1d1d1f; --mute: #6e6e73; --bg: #f5f5f7; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 14px/1.4 "IBM Plex Sans", system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  header { position: fixed; top: 22px; left: 28px; pointer-events: none; }
+  h1 { margin: 0; font-weight: 500; font-size: 20px; letter-spacing: -0.01em; }
+  header p { margin: 2px 0 0; color: var(--mute); }
+  .bar { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px;
+    background: rgba(255,255,255,.8); backdrop-filter: blur(16px); padding: 6px; border-radius: 999px;
+    box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 8px 24px rgba(0,0,0,.06); }
+  .bar button { border: 0; background: none; font: inherit; color: var(--ink); padding: 8px 16px;
+    border-radius: 999px; cursor: pointer; }
+  .bar button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+               "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<header><h1>presence</h1><p>v0.4 · 39.8 × 56.8 × 20.4 mm</p></header>
+<nav class="bar">
+  <button data-view="closed" aria-pressed="true">Closed</button>
+  <button data-view="clear">See-through</button>
+  <button data-view="exploded">Exploded</button>
+  <button data-view="back">Back</button>
+</nav>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const ZB = 5.0;                      // board bottom in the case frame (presence-case.scad: TP + STAND)
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(devicePixelRatio); renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.9; renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#f5f5f7');
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const camera = new THREE.PerspectiveCamera(28, innerWidth / innerHeight, 1, 2000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+// Case frame is z-up (OpenSCAD); turn the whole model so +z (the front) faces the viewer and y stays up.
+const model = new THREE.Group(); scene.add(model);
+const zup = new THREE.Group(); zup.rotation.x = -Math.PI / 2; model.add(zup);
+
+const key = new THREE.DirectionalLight('#ffffff', 2.2); key.position.set(60, 140, 90);
+key.castShadow = true; key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -80, right: 80, top: 80, bottom: -80 }); key.shadow.radius = 6;
+scene.add(key, new THREE.HemisphereLight('#ffffff', '#d8d8dc', 0.6));
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.ShadowMaterial({ opacity: 0.12 }));
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+const plastic = (c, extra = {}) => new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.55, clearcoat: 0.15, ...extra });
+const parts = {};
+const stl = new STLLoader();
+const loadSTL = (url, mat) => new Promise(r => stl.load(url, g => { g.computeVertexNormals();
+  const m = new THREE.Mesh(g, mat); m.castShadow = m.receiveShadow = true; r(m); }));
+
+const [shell, back, ld2450, ld2410c, glb] = await Promise.all([
+  loadSTL('../shell.stl', plastic('#f2f1ed', { transparent: true })),
+  loadSTL('../back.stl', plastic('#e9e8e3')),
+  loadSTL('ld2450.stl', plastic('#24364d', { roughness: 0.4 })),
+  loadSTL('ld2410c.stl', plastic('#24364d', { roughness: 0.4 })),
+  new Promise(r => new GLTFLoader().load('board.glb', r)),
+]);
+const board = glb.scene;
+// KiCad writes glTF in metres, y-up; bring it into the case frame (mm, z-up), bottom face at ZB.
+board.scale.setScalar(1000);
+board.rotation.x = Math.PI / 2;
+const boardWrap = new THREE.Group(); boardWrap.add(board);
+board.traverse(o => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } });
+const bb = new THREE.Box3().setFromObject(boardWrap);
+window.DEBUG = { bb: [bb.min.toArray(), bb.max.toArray()], names: [] };
+board.traverse(o => { if (o.isMesh) window.DEBUG.names.push(o.name || o.parent?.name); });
+boardWrap.userData.z0 = ZB;   // KiCad puts the board's bottom face at z = 0
+Object.assign(parts, { shell, back, boardWrap, ld2450, ld2410c });
+for (const p of Object.values(parts)) zup.add(p);
+
+const views = {
+  closed:   { ex: 0, op: 1, cam: [70, 95, 125], spin: 0 },
+  clear:    { ex: 0, op: 0.22, cam: [70, 95, 125], spin: 0 },
+  exploded: { ex: 1, op: 1, cam: [150, 175, 195], spin: 0 },
+  back:     { ex: 0, op: 1, cam: [70, 95, 125], flip: true },
+};
+const EX = { back: 0, boardWrap: 26, ld2450: 52, ld2410c: 52, shell: 96 };
+let cur = { ex: 0, op: 1 }, target = views.closed;
+function setView(name) {
+  target = views[name];
+  document.querySelectorAll('.bar button').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === name));
+  camera.position.set(...target.cam); controls.target.set(0, 12 + 40 * target.ex, 0);
+  ground.visible = name !== 'exploded';
+  model.rotation.z = target.flip ? Math.PI : 0; model.position.y = target.flip ? 20.4 : 0;
+}
+document.querySelectorAll('.bar button').forEach(b => b.onclick = () => setView(b.dataset.view));
+setView(new URLSearchParams(location.search).get('view') || 'closed');
+window.setView = setView;
+
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); });
+function apply() {
+  for (const [k, d] of Object.entries(EX)) parts[k].position.z = (k === 'boardWrap' ? boardWrap.userData.z0 : 0) + cur.ex * d;
+  shell.material.opacity = cur.op; shell.material.depthWrite = cur.op > 0.9;
+}
+(function loop() {
+  cur.ex += (target.ex - cur.ex) * 0.12; cur.op += (target.op - cur.op) * 0.12;
+  apply(); controls.update(); renderer.render(scene, camera); requestAnimationFrame(loop);
+})();
+// For stills: jump straight to a view and draw one frame.
+window.still = name => { setView(name); cur = { ...target }; apply(); controls.update(); renderer.render(scene, camera); };
+window.READY = true;
+</script>
+</body>
+</html>

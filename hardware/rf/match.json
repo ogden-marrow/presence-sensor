@@ -1,0 +1,16 @@
+{
+ "source": "ant_xe34.2_xs20.6_ye4.6_xk32.0_radars_case.json",
+ "target_ohm": 35.0,
+ "parts": {
+  "C11": "1.8pF",
+  "L2": "2.4nH",
+  "C12": "2pF"
+ },
+ "z_chip_2440": [
+  27.037225026371438,
+  -5.269658543829502
+ ],
+ "worst_return_loss_dB_in_band": 14.907165481392344,
+ "unmatched_worst_return_loss_dB_in_band": 8.281731518226694,
+ "mismatch_loss_dB_worst": 0.1426196048502124
+}

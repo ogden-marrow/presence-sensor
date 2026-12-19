@@ -1,0 +1,195 @@
+# Shared config for one room presence sensor:
+# ESP32-C3 (bare chip, on-board antenna) + HLK-LD2450 (2D tracking, up to 3 people)
+#                      + HLK-LD2410C (stationary presence / breathing-level motion).
+# Each room file sets `room` and `room_name` and includes this as a package.
+#
+# Wiring: the presence v0.5 board (hardware/). Both radars run on 5 V; their UART is 3.3 V logic.
+#   GPIO5  (TX) -> 1k -> LD2450 RX     GPIO4  (RX) <- LD2450 TX
+#   GPIO21 (TX) -> 1k -> LD2410C RX    GPIO20 (RX) <- LD2410C TX
+# Flash over the board's USB-C (the C3's built-in USB-Serial-JTAG); after that, OTA.
+
+esphome:
+  name: presence-${room}
+  friendly_name: ${room_name} presence
+
+esp32:
+  board: esp32-c3-devkitm-1
+  variant: esp32c3
+  flash_size: 4MB          # ESP32-C3FH4: 4 MB in the package
+  framework:
+    type: esp-idf
+  cpu_frequency: 80MHz   # as upstream: less heat inside the closed enclosure
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG   # keep both UARTs for the radars
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    encryption: {}   # reuses the api encryption key
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: presence-${room}
+
+captive_portal:
+
+switch:
+  - platform: ld2410
+    ld2410_id: ld2410_radar
+    engineering_mode:
+      name: LD2410 engineering mode
+
+uart:
+  - id: uart_ld2450
+    tx_pin: GPIO5
+    rx_pin: GPIO4
+    baud_rate: 256000
+  - id: uart_ld2410
+    tx_pin: GPIO21
+    rx_pin: GPIO20
+    baud_rate: 256000
+    parity: NONE
+    stop_bits: 1
+
+ld2450:
+  id: ld2450_radar
+  uart_id: uart_ld2450
+
+ld2410:
+  id: ld2410_radar
+  uart_id: uart_ld2410
+
+binary_sensor:
+  # The one entity automations should use: anyone moving (LD2450) or anyone
+  # still (LD2410C). The off delay rides over brief dropouts while sitting still.
+  - platform: template
+    name: Occupied
+    device_class: occupancy
+    lambda: |-
+      return id(ld2450_any).state || id(ld2410_any).state;
+    filters:
+      - delayed_off: 30s
+  - platform: ld2450
+    ld2450_id: ld2450_radar
+    has_target:
+      id: ld2450_any
+      name: Tracker target
+    has_moving_target:
+      name: Tracker moving
+    has_still_target:
+      name: Tracker still
+  - platform: ld2410
+    ld2410_id: ld2410_radar
+    has_target:
+      id: ld2410_any
+      name: Presence target
+    has_moving_target:
+      name: Presence moving
+    has_still_target:
+      name: Presence still
+
+sensor:
+  - platform: ld2450
+    ld2450_id: ld2450_radar
+    target_count:
+      name: People
+    still_target_count:
+      name: People still
+    moving_target_count:
+      name: People moving
+    target_1:
+      x:
+        name: Target 1 X
+      y:
+        name: Target 1 Y
+    target_2:
+      x:
+        name: Target 2 X
+      y:
+        name: Target 2 Y
+    target_3:
+      x:
+        name: Target 3 X
+      y:
+        name: Target 3 Y
+    zone_1:
+      target_count:
+        name: Zone 1 people
+    zone_2:
+      target_count:
+        name: Zone 2 people
+    zone_3:
+      target_count:
+        name: Zone 3 people
+  - platform: ld2410
+    ld2410_id: ld2410_radar
+    moving_distance:
+      name: Presence moving distance
+    still_distance:
+      name: Presence still distance
+    moving_energy:
+      name: Presence moving energy
+    still_energy:
+      name: Presence still energy
+    detection_distance:
+      name: Presence detection distance
+
+number:
+  # Zones are rectangles in mm relative to the LD2450, editable from Home Assistant.
+  - platform: ld2450
+    ld2450_id: ld2450_radar
+    presence_timeout:
+      name: Tracker timeout
+    zone_1:
+      x1:
+        name: Zone 1 X1
+      y1:
+        name: Zone 1 Y1
+      x2:
+        name: Zone 1 X2
+      y2:
+        name: Zone 1 Y2
+    zone_2:
+      x1:
+        name: Zone 2 X1
+      y1:
+        name: Zone 2 Y1
+      x2:
+        name: Zone 2 X2
+      y2:
+        name: Zone 2 Y2
+    zone_3:
+      x1:
+        name: Zone 3 X1
+      y1:
+        name: Zone 3 Y1
+      x2:
+        name: Zone 3 X2
+      y2:
+        name: Zone 3 Y2
+  - platform: ld2410
+    ld2410_id: ld2410_radar
+    timeout:
+      name: Presence timeout
+    max_move_distance_gate:
+      name: Presence max move gate
+    max_still_distance_gate:
+      name: Presence max still gate
+
+select:
+  - platform: ld2450
+    ld2450_id: ld2450_radar
+    zone_type:
+      name: Zone type
+
+button:
+  - platform: ld2410
+    ld2410_id: ld2410_radar
+    query_params:
+      name: LD2410 query params

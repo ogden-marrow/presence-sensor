@@ -1,0 +1,6 @@
+secrets.yaml
+__pycache__/
+*.kicad_prl
+*-backups/
+.esphome/
+fab/*-bak*
