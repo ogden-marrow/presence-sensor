@@ -32,12 +32,20 @@ An inverted-F on the 19.5 × 6.5 mm tab at the top right. The short to ground is
 
 The fold length (`XK`) is the tuning knob. Without the fold the antenna resonated near 3.0 GHz, too short for the tab. A sweep with the radars and case in place:
 
-| Fold end `XK` | Resonance | Notes |
-|---|---|---|
-| 30 mm | too high | poor match in band |
-| 31 mm | | |
-| **32 mm** | **2.50 GHz in the case** | chosen |
-| 33 mm | similar | less margin to the board edge |
+| Fold end `XK` | Deepest dip | S11 at 2.44 GHz, 50 Ω | Z at 2.44 GHz |
+|---|---|---|---|
+| 31 mm | 2.485 GHz | −7.0 dB | 28 + j30 Ω |
+| **32 mm (chosen)** | 2.50 GHz | −11.0 dB | 40 + j24 Ω |
+| 33 mm | 2.415 GHz | −13.7 dB | 59 + j21 Ω |
+
+All three are radars-plus-case runs on the current mesh. The in-case response has two shallow dips close together, so "deepest dip" jumps between them; the value at 2.44 GHz is the fairer comparison. At 1 mm steps these differences are about the size of the model's own uncertainty (see below), so 32 and 33 mm were both put through the full robust match (two meshes, all tolerance corners):
+
+| Fold | Mesh disagreement at 2.44 GHz | No network, worst | Best robust match | Cost |
+|---|---|---|---|---|
+| **32 mm** | about 25 Ω reactance | 8.1 dB | **9.1 dB** with 2 parts | no extra fees |
+| 33 mm | about 46 Ω reactance | 5.6 dB | 9.9 dB with 3 parts | 2 extra fees ($6) |
+
+32 mm stays. It's the more forgiving geometry: the model is surer about it, and it still works with no network at all if the match turns out wrong.
 
 ## The model
 
