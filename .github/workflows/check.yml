@@ -1,0 +1,40 @@
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  esphome:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install esphome
+      - name: Dummy secrets
+        run: |
+          key=$(python3 -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode())")
+          printf 'wifi_ssid: "ci"\nwifi_password: "ci-password"\napi_key: "%s"\n' "$key" > secrets.yaml
+      - name: Validate every room
+        run: for f in presence-*.yaml; do [ "$f" = presence-common.yaml ] && continue; echo "== $f"; esphome config "$f" > /dev/null; done
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy
+      - name: Byte-compile the generators and RF scripts
+        run: python -m py_compile hardware/gen_board.py hardware/rf/*.py
+      - name: Matching solver reproduces the committed match
+        run: |
+          cp hardware/rf/match.json /tmp/match.committed.json
+          python hardware/rf/match.py > /dev/null
+          python -c "import json; a=json.load(open('/tmp/match.committed.json'))['parts']; b=json.load(open('hardware/rf/match.json'))['parts']; assert a==b, (a, b); print('match parts', b)"
