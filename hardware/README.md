@@ -144,6 +144,8 @@ Order form settings:
 
 ![exploded](render/case-exploded.png)
 
+**Fit check:** [case/check_fit.py](case/check_fit.py) builds the case, both radars and every part's KiCad 3D model in one frame and tests each pair for overlap. It also checks the keep-outs under the board (the USB-C's through-hole legs, the test pads) and a typical 12.0 × 6.5 mm overmoulded USB-C plug in the opening. Current result: nothing overlaps; headroom under the LD2450 is 4.1 mm and under the LD2410C 8.8 mm, for parts on the radars' own undersides. Run it after any board or case change (needs kicad-cli, openscad and `pip install trimesh manifold3d numpy scipy rtree networkx`).
+
 Interactive 3D view: serve `case/` (for example `python3 -m http.server -d case`) and open `/viewer/`.
 
 **Check on the first print:** the radar heights in the `.scad` (`LD2450_TOP`, `LD2410C_TOP`) are worked out from the socket heights and typical module thicknesses. Measure the real radars plugged into a board, update those two lines, and re-export.

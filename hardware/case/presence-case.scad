@@ -9,7 +9,7 @@
 // Print: shell face-down (front on the bed), back plate flat, 0.2 mm layers, PLA or PETG.
 // Do not use carbon-fibre, metal-fill or "silk" filaments: they block or detune the 24 GHz radars.
 
-part = "assembly";      // shell | back | assembly | exploded | ld2450 | ld2410c
+part = "assembly";      // shell | back | assembly | exploded | ld2450 | ld2410c | usb_plug
 $fn = 48;
 
 // ---------- board (from gen_board.py) ----------
@@ -41,6 +41,7 @@ ZT = ZB + T_PCB;                             // board top
 ZF = ZT + LD2410C_TOP + GAP;                 // inside face of the front wall
 ZO = ZF + FRONT;                             // outside of the front
 echo(str("case outside: ", OW, " x ", OH, " x ", ZO, " mm"));
+echo(str("fit: ZB=", ZB, " BOARD=", W / 2, "x", H / 2));   // read by check_fit.py
 
 function kx(x) = x - W / 2;                  // KiCad -> case frame
 function ky(y) = H / 2 - y;
@@ -67,7 +68,7 @@ module shell() {
         // cavity
         translate([0, 0, TP - 1]) pebble(IW, IH, ZF - TP + 1, R_OUT - WALL, max(R_EDGE - FRONT, 0.6));
         // USB-C opening, sized for an overmoulded plug
-        translate([USB_X, -OH / 2, USB_Z]) rotate([90, 0, 0]) linear_extrude(10, center = true) rrect(12.4, 7.0, 3.4);
+        translate([USB_X, -OH / 2, USB_Z]) rotate([90, 0, 0]) linear_extrude(10, center = true) rrect(12.8, 7.4, 3.6);
         // snap groove for the back plate's beads
         translate([0, 0, TP + 1.0]) linear_extrude(1.0) difference() {
             rrect(IW + 0.8, IH + 0.8, R_OUT - WALL + 0.4); rrect(IW - 1, IH - 1, 1);
@@ -106,13 +107,15 @@ module back() {
                 rrect(IW - 2 * FIT, IH - 2 * FIT, R_OUT - WALL - FIT);
                 rrect(IW - 2 * FIT - 2 * LIP, IH - 2 * FIT - 2 * LIP, max(R_OUT - WALL - FIT - LIP, 0.5));
             }
-            for (b = [[0, IH / 2 - FIT, 0], [0, -IH / 2 + FIT, 0], [IW / 2 - FIT, 0, 90], [-IW / 2 + FIT, 0, 90]])
+            for (b = [[0, IH / 2 - FIT, 0], [kx(9), -IH / 2 + FIT, 0], [IW / 2 - FIT, 0, 90], [-IW / 2 + FIT, 0, 90]])
                 translate([b[0], b[1], TP + 1.5]) rotate([0, 0, b[2]])
                     scale([1, 0.6, 1]) rotate([0, 90, 0]) cylinder(d = 1.0, h = 12, center = true);
-            // posts under the board (clear of the USB-C shell legs)
-            for (p = [[3, 9], [3, 50], [15, 30], [20.5, 10], [33, 10], [33, 30], [34, 50], [14, 50]])
+            // posts under the board: clear of the USB-C shell legs and of the 3V3/GND test pads (y = 30, on the back)
+            for (p = [[3, 9], [3, 50], [15, 30], [20.5, 10], [33, 10], [33, 34], [34, 50], [14, 50]])
                 translate([kx(p[0]), ky(p[1]), TP]) cylinder(d = 3.2, h = STAND);
         }
+        // under the USB-C the lip stops 1.5 mm below the board, clear of the shell legs and their solder
+        translate([USB_X - 5.5, -OH / 2 - 1, ZB - 1.5]) cube([11, WALL + LIP + 2, 5]);
         // keyhole for one wall screw (head up to 7.5 mm across, 3 mm tall); the case hangs on it
         translate([kx(18), ky(24), -1]) linear_extrude(TP + 2) hull() { circle(d = 4.2); translate([0, -6]) circle(d = 4.2); }
         translate([kx(18), ky(24) - 6, -1]) cylinder(d = 7.8, h = TP + 2);
@@ -134,6 +137,10 @@ module ld2410c() {  // 16 x 22 board, 1x5 2.54 mm header underneath along its ri
     color("#111") translate([kx(32) - 1.25, ky(34.4), ZT + 7.1]) cube([2.5, 12.8, LD2410C_TOP - 1.0 - 7.1]);
     color("#c9a54a") for (i = [0:1]) translate([kx(22 + i * 6) - 1.5, ky(26) - 3, ZT + LD2410C_TOP]) cube([3, 6, 0.05]);
 }
+// A typical overmoulded USB-C plug (12.0 x 6.5 mm body) pushed home: it must pass the opening untouched.
+module usb_plug() {
+    color("#444") translate([USB_X, -H / 2 - 0.4, USB_Z]) rotate([90, 0, 0]) linear_extrude(15) rrect(12.0, 6.5, 3.0);
+}
 module board_outline() {
     color("#1a1a1a") translate([0, 0, ZB]) linear_extrude(T_PCB) difference() {
         rrect(W, H, 3);
@@ -152,5 +159,6 @@ if (part == "shell") shell();
 else if (part == "back") back();
 else if (part == "ld2450") ld2450();
 else if (part == "ld2410c") ld2410c();
+else if (part == "usb_plug") usb_plug();
 else if (part == "exploded") assembly(18);
 else assembly();
